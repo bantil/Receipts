@@ -19,6 +19,12 @@ dependencies = [
     "apscheduler>=3.10,<4.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
 [project.scripts]
 receipts = "receipts.cli:cli"
 

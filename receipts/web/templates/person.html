@@ -3,6 +3,10 @@
 
 {% block content %}
 
+{% if error %}
+<div class="bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-4 py-3 mb-5 text-sm">{{ error }}</div>
+{% endif %}
+
 <!-- Header -->
 <div class="mb-8">
   <div class="flex items-start justify-between">
@@ -18,14 +22,20 @@
       <p class="text-gray-400 mt-2 max-w-xl">{{ person.description }}</p>
       {% endif %}
     </div>
-    <a href="/add?person_id={{ person.id }}" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm px-3 py-2 rounded-lg font-medium transition-colors">
-      + Add Prediction
-    </a>
+    <div class="flex items-center gap-2">
+      <a href="/person/{{ person.id }}/edit" class="text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 px-3 py-2 rounded-lg border border-gray-700 transition-colors">Edit</a>
+      <form method="POST" action="/person/{{ person.id }}/delete" onsubmit="return confirm('Delete {{ person.name }}? Only possible if they have no predictions.');">
+        <button type="submit" class="text-sm bg-red-500/10 hover:bg-red-500/20 text-red-400 px-3 py-2 rounded-lg border border-red-500/30 transition-colors">Delete</button>
+      </form>
+      <a href="/add?person_id={{ person.id }}" class="bg-indigo-600 hover:bg-indigo-500 text-white text-sm px-3 py-2 rounded-lg font-medium transition-colors">
+        + Add Prediction
+      </a>
+    </div>
   </div>
 </div>
 
 <!-- Stats chips -->
-<div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
+<div class="grid grid-cols-2 sm:grid-cols-5 gap-4 mb-8">
   <div class="bg-gray-900 border border-gray-800 rounded-xl p-4 text-center">
     <div class="text-2xl font-bold text-white">{{ stats.predictions_made }}</div>
     <div class="text-xs text-gray-400 mt-1">Predictions Made</div>
@@ -61,7 +71,51 @@
     </div>
     <div class="text-xs text-gray-400 mt-1">Avg Time Delta</div>
   </div>
+  <div class="bg-gray-900 border border-gray-800 rounded-xl p-4 text-center" title="Mean squared error of stated confidence vs outcomes — lower is better">
+    <div class="text-2xl font-bold
+      {% if stats.brier_score is none %}text-gray-500
+      {% elif stats.brier_score <= 0.1 %}text-green-400
+      {% elif stats.brier_score <= 0.25 %}text-yellow-400
+      {% else %}text-red-400{% endif %}">
+      {% if stats.brier_score is none %}—{% else %}{{ stats.brier_score | round(3) }}{% endif %}
+    </div>
+    <div class="text-xs text-gray-400 mt-1">Brier Score</div>
+  </div>
 </div>
+
+<!-- Calibration -->
+{% if stats.has_calibration_data %}
+<div class="mb-8">
+  <h2 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-3">Calibration</h2>
+  <div class="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
+    <table class="w-full text-sm">
+      <thead>
+        <tr class="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
+          <th class="px-4 py-2.5 text-left">Stated Confidence</th>
+          <th class="px-4 py-2.5 text-right">Predictions</th>
+          <th class="px-4 py-2.5 text-right">Avg Confidence</th>
+          <th class="px-4 py-2.5 text-right">Actually Correct</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-800">
+        {% for bin in stats.calibration_bins if bin.count %}
+        <tr>
+          <td class="px-4 py-2.5 text-gray-300">{{ bin.label }}</td>
+          <td class="px-4 py-2.5 text-right text-gray-300 font-mono">{{ bin.count }}</td>
+          <td class="px-4 py-2.5 text-right text-gray-300 font-mono">{{ bin.avg_confidence | round(0) | int }}%</td>
+          <td class="px-4 py-2.5 text-right font-mono
+            {% if bin.avg_confidence is not none and bin.actual_rate is not none and (bin.actual_rate * 100 - bin.avg_confidence) | abs <= 15 %}text-green-400
+            {% else %}text-yellow-400{% endif %}">
+            {{ (bin.actual_rate * 100) | round(0) | int }}%
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="text-xs text-gray-500 mt-2">A well-calibrated forecaster's "Actually Correct" column tracks their stated confidence. Only resolved predictions with a stated confidence are counted.</p>
+</div>
+{% endif %}
 
 <!-- Category breakdown -->
 {% if stats.by_category %}
@@ -105,7 +159,7 @@
     </div>
     <p class="text-gray-200 text-sm line-clamp-3">{{ pred.text }}</p>
     {% if pred.outcome %}
-    {% set delta = _days_delta(pred.outcome, pred) %}
+    {% set delta = days_delta(pred.outcome, pred) %}
     {% if delta is not none %}
     <div class="mt-2 text-xs {% if delta <= 0 %}text-green-400{% else %}text-red-400{% endif %}">
       {{ fmt_delta(delta) }}

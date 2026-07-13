@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Iterator
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
@@ -54,3 +55,12 @@ def get_session() -> Session:
         init_db(_engine)
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
     return _SessionLocal()
+
+
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency yielding a session that is always closed."""
+    session = get_session()
+    try:
+        yield session
+    finally:
+        session.close()

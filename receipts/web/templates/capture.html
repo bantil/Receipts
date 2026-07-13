@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Quick Capture — Receipts{% endblock %}
+
+{% block content %}
+
+<div class="max-w-2xl">
+  <h1 class="text-2xl font-bold text-white mb-2">Quick Capture</h1>
+  <p class="text-gray-400 text-sm mb-6">Paste a tweet, quote, or article excerpt — Claude extracts the prediction into a pre-filled form for you to review.</p>
+
+  {% if not configured %}
+  <div class="bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 rounded-lg px-4 py-3 mb-5 text-sm">
+    Quick capture needs an Anthropic API key. Set the <code class="font-mono bg-gray-800 px-1 rounded">ANTHROPIC_API_KEY</code> environment variable and restart the server to enable it.
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-4 py-3 mb-5 text-sm">{{ error }}</div>
+  {% endif %}
+
+  <form method="POST" action="/capture" class="space-y-5">
+    <div>
+      <label class="block text-sm font-medium text-gray-300 mb-1.5">Source text <span class="text-red-400">*</span></label>
+      <textarea name="raw_text" required rows="8" placeholder="Paste the tweet, quote, or article excerpt here…"
+        class="w-full bg-gray-900 border border-gray-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-indigo-500 resize-none placeholder-gray-600">{{ raw_text or '' }}</textarea>
+    </div>
+    <div class="pt-2">
+      <button type="submit" {% if not configured %}disabled{% endif %}
+        class="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-lg font-semibold text-sm transition-colors">
+        Extract Prediction
+      </button>
+      <a href="/" class="ml-3 text-sm text-gray-400 hover:text-white transition-colors">Cancel</a>
+    </div>
+  </form>
+</div>
+
+{% endblock %}

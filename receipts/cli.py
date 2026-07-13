@@ -26,25 +26,12 @@ def serve(host: str, port: int, reload: bool):
 @cli.command()
 def expire():
     """Mark past-deadline pending predictions as expired."""
-    from datetime import date
-    from receipts.db.models import Prediction
     from receipts.db.session import get_session
+    from receipts.tasks import expire_pending
 
     session = get_session()
     try:
-        today = date.today()
-        expired = (
-            session.query(Prediction)
-            .filter(
-                Prediction.status == "pending",
-                Prediction.deadline.isnot(None),
-                Prediction.deadline < today,
-            )
-            .all()
-        )
-        for pred in expired:
-            pred.status = "expired"
-        session.commit()
-        click.echo(f"Marked {len(expired)} prediction(s) as expired.")
+        count = expire_pending(session)
+        click.echo(f"Marked {count} prediction(s) as expired.")
     finally:
         session.close()
