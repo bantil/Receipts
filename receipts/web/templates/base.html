@@ -34,6 +34,15 @@
         <a href="/add" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg font-medium transition-colors">
           + Prediction
         </a>
+        {% if auth_enabled() %}
+          {% if request.session.get('is_admin') %}
+          <form method="POST" action="/logout" class="inline">
+            <button type="submit" class="text-gray-500 hover:text-white transition-colors">Log out</button>
+          </form>
+          {% else %}
+          <a href="/login" class="text-gray-500 hover:text-white transition-colors">Log in</a>
+          {% endif %}
+        {% endif %}
       </div>
     </div>
   </nav>

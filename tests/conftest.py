@@ -13,6 +13,11 @@ from receipts.db.session import get_db
 from receipts.web.app import app
 
 
+@pytest.fixture(autouse=True)
+def _auth_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("RECEIPTS_ADMIN_PASSWORD", raising=False)
+
+
 @pytest.fixture()
 def engine(tmp_path):
     engine = create_engine(

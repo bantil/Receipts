@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -11,6 +13,7 @@ from fastapi import Depends, FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
+from starlette.middleware.sessions import SessionMiddleware
 
 from sqlalchemy import func
 
@@ -47,8 +50,88 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Receipts", docs_url=None, redoc_url=None, lifespan=lifespan)
 
+_SECRET_KEY = os.environ.get("RECEIPTS_SECRET_KEY") or secrets.token_hex(32)
+if not os.environ.get("RECEIPTS_SECRET_KEY"):
+    logger.warning(
+        "RECEIPTS_SECRET_KEY not set — using a random session key; "
+        "logins will not survive server restarts."
+    )
+app.add_middleware(SessionMiddleware, secret_key=_SECRET_KEY)
+
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+
+
+# ---------------------------------------------------------------------------
+# Auth — single-admin model. Reads are public; writes require login when
+# RECEIPTS_ADMIN_PASSWORD is set. Unset password = auth disabled (local dev).
+# ---------------------------------------------------------------------------
+
+def auth_enabled() -> bool:
+    return bool(os.environ.get("RECEIPTS_ADMIN_PASSWORD"))
+
+
+def is_admin(request: Request) -> bool:
+    return not auth_enabled() or request.session.get("is_admin") is True
+
+
+class AuthRequired(Exception):
+    pass
+
+
+def require_admin(request: Request) -> None:
+    if not is_admin(request):
+        raise AuthRequired()
+
+
+@app.exception_handler(AuthRequired)
+async def _auth_required_handler(request: Request, exc: AuthRequired):
+    return RedirectResponse(f"/login?next={request.url.path}", status_code=303)
+
+
+templates.env.globals["auth_enabled"] = auth_enabled
+
+
+def _safe_next(next_url: str) -> str:
+    # Only allow local paths to avoid open redirects.
+    if next_url.startswith("/") and not next_url.startswith("//"):
+        return next_url
+    return "/"
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def login_form(request: Request, next: str = "/"):
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {"error": None, "next": _safe_next(next)},
+    )
+
+
+@app.post("/login")
+async def login_submit(
+    request: Request,
+    password: str = Form(...),
+    next: str = Form("/"),
+):
+    expected = os.environ.get("RECEIPTS_ADMIN_PASSWORD", "")
+    if not expected:
+        return RedirectResponse("/", status_code=303)
+    if not secrets.compare_digest(password, expected):
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            {"error": "Wrong password.", "next": _safe_next(next)},
+            status_code=401,
+        )
+    request.session["is_admin"] = True
+    return RedirectResponse(_safe_next(next), status_code=303)
+
+
+@app.post("/logout")
+async def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/", status_code=303)
 
 SOURCE_TYPES = ["tweet", "article", "speech", "podcast", "interview", "book", "other"]
 CATEGORIES = ["economics", "politics", "sports", "tech", "science", "other"]
@@ -305,7 +388,7 @@ async def prediction_detail(
 # Add prediction
 # ---------------------------------------------------------------------------
 
-@app.get("/add", response_class=HTMLResponse)
+@app.get("/add", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 async def add_prediction_form(
     request: Request,
     person_id: Optional[int] = None,
@@ -314,7 +397,7 @@ async def add_prediction_form(
     return _prediction_form_response(request, db, selected_person_id=person_id)
 
 
-@app.post("/add")
+@app.post("/add", dependencies=[Depends(require_admin)])
 async def add_prediction_submit(
     request: Request,
     person_id: int = Form(...),
@@ -364,7 +447,7 @@ async def add_prediction_submit(
 # Edit / delete prediction
 # ---------------------------------------------------------------------------
 
-@app.get("/prediction/{prediction_id}/edit", response_class=HTMLResponse)
+@app.get("/prediction/{prediction_id}/edit", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 async def edit_prediction_form(
     request: Request, prediction_id: int, db: Session = Depends(get_db)
 ):
@@ -393,7 +476,7 @@ async def edit_prediction_form(
     )
 
 
-@app.post("/prediction/{prediction_id}/edit")
+@app.post("/prediction/{prediction_id}/edit", dependencies=[Depends(require_admin)])
 async def edit_prediction_submit(
     request: Request,
     prediction_id: int,
@@ -444,7 +527,7 @@ async def edit_prediction_submit(
     return RedirectResponse(f"/prediction/{prediction_id}", status_code=303)
 
 
-@app.post("/prediction/{prediction_id}/delete")
+@app.post("/prediction/{prediction_id}/delete", dependencies=[Depends(require_admin)])
 async def delete_prediction(prediction_id: int, db: Session = Depends(get_db)):
     pred = db.get(Prediction, prediction_id)
     if not pred:
@@ -457,7 +540,7 @@ async def delete_prediction(prediction_id: int, db: Session = Depends(get_db)):
     return RedirectResponse(f"/person/{person_id}", status_code=303)
 
 
-@app.post("/prediction/{prediction_id}/unresolve")
+@app.post("/prediction/{prediction_id}/unresolve", dependencies=[Depends(require_admin)])
 async def unresolve_prediction(prediction_id: int, db: Session = Depends(get_db)):
     pred = db.get(Prediction, prediction_id)
     if not pred:
@@ -476,12 +559,12 @@ async def unresolve_prediction(prediction_id: int, db: Session = Depends(get_db)
 # Add / edit / delete person
 # ---------------------------------------------------------------------------
 
-@app.get("/add-person", response_class=HTMLResponse)
+@app.get("/add-person", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 async def add_person_form(request: Request):
     return _person_form_response(request)
 
 
-@app.post("/add-person")
+@app.post("/add-person", dependencies=[Depends(require_admin)])
 async def add_person_submit(
     request: Request,
     name: str = Form(...),
@@ -511,7 +594,7 @@ async def add_person_submit(
     return RedirectResponse(f"/person/{person.id}", status_code=303)
 
 
-@app.get("/person/{person_id}/edit", response_class=HTMLResponse)
+@app.get("/person/{person_id}/edit", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 async def edit_person_form(
     request: Request, person_id: int, db: Session = Depends(get_db)
 ):
@@ -533,7 +616,7 @@ async def edit_person_form(
     )
 
 
-@app.post("/person/{person_id}/edit")
+@app.post("/person/{person_id}/edit", dependencies=[Depends(require_admin)])
 async def edit_person_submit(
     request: Request,
     person_id: int,
@@ -566,7 +649,7 @@ async def edit_person_submit(
     return RedirectResponse(f"/person/{person_id}", status_code=303)
 
 
-@app.post("/person/{person_id}/delete")
+@app.post("/person/{person_id}/delete", dependencies=[Depends(require_admin)])
 async def delete_person(person_id: int, db: Session = Depends(get_db)):
     person = db.get(Person, person_id)
     if not person:
@@ -607,12 +690,12 @@ def _capture_response(
     )
 
 
-@app.get("/capture", response_class=HTMLResponse)
+@app.get("/capture", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 async def capture_form(request: Request):
     return _capture_response(request)
 
 
-@app.post("/capture", response_class=HTMLResponse)
+@app.post("/capture", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 async def capture_submit(
     request: Request,
     raw_text: str = Form(...),
@@ -692,7 +775,7 @@ async def capture_submit(
 # Resolve / amend
 # ---------------------------------------------------------------------------
 
-@app.get("/resolve/{prediction_id}", response_class=HTMLResponse)
+@app.get("/resolve/{prediction_id}", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 async def resolve_form(
     request: Request, prediction_id: int, db: Session = Depends(get_db)
 ):
@@ -706,7 +789,7 @@ async def resolve_form(
     )
 
 
-@app.post("/resolve/{prediction_id}")
+@app.post("/resolve/{prediction_id}", dependencies=[Depends(require_admin)])
 async def resolve_submit(
     request: Request,
     prediction_id: int,
