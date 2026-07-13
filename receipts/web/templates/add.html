@@ -10,6 +10,10 @@
   <div class="bg-red-500/10 border border-red-500/30 text-red-400 rounded-lg px-4 py-3 mb-5 text-sm">{{ error }}</div>
   {% endif %}
 
+  {% if info %}
+  <div class="bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 rounded-lg px-4 py-3 mb-5 text-sm">{{ info }}</div>
+  {% endif %}
+
   <form method="POST" action="{{ action }}" class="space-y-5">
 
     <!-- Person -->

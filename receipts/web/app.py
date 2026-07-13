@@ -12,6 +12,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
+from sqlalchemy import func
+
+from receipts import capture
 from receipts.analysis.scoring import compute_leaderboard, compute_person_stats, days_delta
 from receipts.db.models import Outcome, Person, Prediction
 from receipts.db.session import get_db, get_session
@@ -102,6 +105,7 @@ def _prediction_form_response(
     db: Session,
     *,
     error: Optional[str] = None,
+    info: Optional[str] = None,
     values: Optional[dict] = None,
     selected_person_id: Optional[int] = None,
     action: str = "/add",
@@ -118,6 +122,7 @@ def _prediction_form_response(
             "source_types": SOURCE_TYPES,
             "categories": CATEGORIES,
             "error": error,
+            "info": info,
             "values": values or {},
             "selected_person_id": selected_person_id,
             "action": action,
@@ -577,6 +582,110 @@ async def delete_person(person_id: int, db: Session = Depends(get_db)):
     db.delete(person)
     db.commit()
     return RedirectResponse("/", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Quick capture (Claude extraction)
+# ---------------------------------------------------------------------------
+
+def _capture_response(
+    request: Request,
+    *,
+    error: Optional[str] = None,
+    raw_text: str = "",
+    status_code: int = 200,
+):
+    return templates.TemplateResponse(
+        request,
+        "capture.html",
+        {
+            "configured": capture.is_configured(),
+            "error": error,
+            "raw_text": raw_text,
+        },
+        status_code=status_code,
+    )
+
+
+@app.get("/capture", response_class=HTMLResponse)
+async def capture_form(request: Request):
+    return _capture_response(request)
+
+
+@app.post("/capture", response_class=HTMLResponse)
+async def capture_submit(
+    request: Request,
+    raw_text: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    raw = raw_text.strip()
+    if not capture.is_configured():
+        return _capture_response(
+            request,
+            error="ANTHROPIC_API_KEY is not set — quick capture is disabled.",
+            raw_text=raw,
+            status_code=400,
+        )
+    if not raw:
+        return _capture_response(
+            request, error="Paste some text first.", status_code=400
+        )
+
+    try:
+        extracted = capture.extract_prediction(
+            raw, source_types=SOURCE_TYPES, categories=CATEGORIES
+        )
+    except Exception as exc:  # surface API/parse failures to the user
+        logger.exception("Capture extraction failed")
+        return _capture_response(
+            request,
+            error=f"Extraction failed: {exc}",
+            raw_text=raw,
+            status_code=502,
+        )
+
+    person = None
+    handle = (extracted.person_handle or "").strip().lstrip("@")
+    if handle:
+        person = (
+            db.query(Person)
+            .filter(func.lower(Person.handle) == handle.lower())
+            .first()
+        )
+    name = extracted.person_name.strip()
+    if person is None and name:
+        person = (
+            db.query(Person).filter(func.lower(Person.name) == name.lower()).first()
+        )
+
+    if person is not None:
+        info = f"Matched existing person: {person.name}. Review the details below and save."
+    else:
+        who = name or "the person"
+        info = (
+            f"No existing person matched “{who}”. "
+            "Add them via “+ New” first, then pick them in the dropdown before saving."
+        )
+
+    values = {
+        "text": extracted.text,
+        "source_type": extracted.source_type if extracted.source_type in SOURCE_TYPES else "other",
+        "source_url": extracted.source_url or "",
+        "source_description": "",
+        "made_at": (extracted.made_at or date.today()).isoformat(),
+        "deadline": extracted.deadline.isoformat() if extracted.deadline else "",
+        "category": extracted.category if extracted.category in CATEGORIES else "other",
+        "confidence_pct": "" if extracted.confidence_pct is None else f"{extracted.confidence_pct:g}",
+        "market_url": "",
+    }
+    return _prediction_form_response(
+        request,
+        db,
+        info=info,
+        values=values,
+        selected_person_id=person.id if person else None,
+        heading="Review Captured Prediction",
+    )
 
 
 # ---------------------------------------------------------------------------

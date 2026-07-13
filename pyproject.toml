@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "click>=8.0",
     "apscheduler>=3.10,<4.0",
+    "anthropic>=0.40",
 ]
 
 [project.optional-dependencies]
