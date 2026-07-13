@@ -75,9 +75,9 @@ async def index(request: Request):
         )
 
         return templates.TemplateResponse(
+            request,
             "index.html",
             {
-                "request": request,
                 "leaderboard": leaderboard,
                 "recent": recent,
                 "expiring": expiring,
@@ -104,9 +104,9 @@ async def person_detail(request: Request, person_id: int):
             .all()
         )
         return templates.TemplateResponse(
+            request,
             "person.html",
             {
-                "request": request,
                 "person": person,
                 "stats": stats,
                 "predictions": predictions,
@@ -129,9 +129,9 @@ async def prediction_detail(request: Request, prediction_id: int):
         if pred.outcome:
             delta = _days_delta(pred.outcome, pred)
         return templates.TemplateResponse(
+            request,
             "prediction.html",
             {
-                "request": request,
                 "pred": pred,
                 "delta": delta,
                 "fmt_delta": _fmt_delta,
@@ -147,9 +147,9 @@ async def add_prediction_form(request: Request):
     try:
         persons = session.query(Person).order_by(Person.name).all()
         return templates.TemplateResponse(
+            request,
             "add.html",
             {
-                "request": request,
                 "persons": persons,
                 "source_types": SOURCE_TYPES,
                 "categories": CATEGORIES,
@@ -200,9 +200,9 @@ async def add_prediction_submit(
 @app.get("/add-person", response_class=HTMLResponse)
 async def add_person_form(request: Request):
     return templates.TemplateResponse(
+        request,
         "add_person.html",
         {
-            "request": request,
             "person_categories": PERSON_CATEGORIES,
             "error": None,
         },
@@ -241,8 +241,9 @@ async def resolve_form(request: Request, prediction_id: int):
         if not pred:
             return HTMLResponse("Prediction not found", status_code=404)
         return templates.TemplateResponse(
+            request,
             "resolve.html",
-            {"request": request, "pred": pred},
+            {"pred": pred},
         )
     finally:
         session.close()
@@ -289,8 +290,9 @@ async def review_queue(request: Request):
             .all()
         )
         return templates.TemplateResponse(
+            request,
             "review.html",
-            {"request": request, "predictions": needs_review},
+            {"predictions": needs_review},
         )
     finally:
         session.close()
